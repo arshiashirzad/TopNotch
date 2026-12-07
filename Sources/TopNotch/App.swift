@@ -48,6 +48,8 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
     let notifs = Notifs()
     let stats = Stats()
     let bridge = Bridge()
+    let updater = AppUpdater()
+    let mixer = Mixer()
     let shelf = Shelf()
     var shelfWindow: NotchPanel!
     var shelfClose: DispatchWorkItem?
@@ -69,7 +71,7 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         panel.ignoresMouseEvents = true
         panel.becomesKeyOnlyIfNeeded = true  // only text fields grab the keyboard (and pin it open)
-        panel.contentView = FirstClickHost(rootView: NotchView(s: state, music: music, clip: clip, agents: agents, notifs: notifs, stats: stats, bridge: bridge))
+        panel.contentView = FirstClickHost(rootView: NotchView(s: state, music: music, clip: clip, agents: agents, notifs: notifs, stats: stats, bridge: bridge, updater: updater, mixer: mixer))
 
         // the drop shelf: a liquid tab on the right screen edge, above the Dock
         shelfWindow = NotchPanel(contentRect: .init(origin: .zero, size: Shelf.canvas),
@@ -120,12 +122,12 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
         // banners are read live through Accessibility; ask once (permission sticks thanks to the stable signature)
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
         agents.onDone = { [weak self] name in
-            NSSound(named: "Glass")?.play()
+            if self?.agents.soundsEnabled == true { NSSound(named: "Glass")?.play() }
             self?.ping(Flash(icon: "checkmark.seal.fill", color: .neon, app: "Claude Code", title: name,
                              body: "done · your turn", tab: .agents, secs: 5))
         }
         bridge.onAsk = { [weak self] a in
-            NSSound(named: "Ping")?.play()
+            if self?.agents.soundsEnabled == true { NSSound(named: "Ping")?.play() }
             self?.ping(Flash(icon: "hand.raised.fill", color: .amber, app: "Claude Code", title: a.project,
                              body: a.kind == .question ? "has a question" : "needs your ok", tab: .agents, secs: 10))
         }

@@ -233,6 +233,9 @@ struct ExtraUsage {
 }
 
 @Observable final class Agents {
+    var soundsEnabled = UserDefaults.standard.object(forKey: "aiReactionSounds") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(soundsEnabled, forKey: "aiReactionSounds") }
+    }
     var live: [Agent] = []
     var tokens: [String: Int] = [:]  // per session file
     var block = 0

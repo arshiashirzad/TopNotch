@@ -69,6 +69,8 @@ let symbols = Tab.allCases.map(\.icon) + [
     "memorychip", "network", "arrow.down", "arrow.up", "internaldrive", "thermometer.medium", "clock",
     "music.note.list", "battery.100percent", "battery.75percent", "battery.50percent", "battery.25percent", "battery.0percent",
     "chevron.left", "chevron.right", "arrow.uturn.backward",
+    "slider.vertical.3", "speaker.slash.fill", "speaker.fill", "app.dashed",
+    "arrow.down.circle",
 ]
 
 /// Small uppercase mono label — the "HUD" voice.
@@ -161,7 +163,7 @@ struct DotGrid: View {
 }
 
 struct NotchView: View {
-    let s: NotchState, music: Music, clip: Clip, agents: Agents, notifs: Notifs, stats: Stats, bridge: Bridge
+    let s: NotchState, music: Music, clip: Clip, agents: Agents, notifs: Notifs, stats: Stats, bridge: Bridge, updater: AppUpdater, mixer: Mixer
 
     var flare: CGFloat { s.open ? 14 : 7 }
     var lyricIsland: Bool { !s.open && music.island && music.playing && !music.lyrics.isEmpty }
@@ -201,7 +203,7 @@ struct NotchView: View {
 
             Group {
                 if s.open {
-                    Expanded(s: s, music: music, clip: clip, agents: agents, notifs: notifs, stats: stats, bridge: bridge)
+                    Expanded(s: s, music: music, clip: clip, agents: agents, notifs: notifs, stats: stats, bridge: bridge, updater: updater, mixer: mixer)
                         .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.92, anchor: .top)).animation(spring.delay(0.06)),
                                                 removal: .opacity.animation(.easeOut(duration: 0.12))))
                 } else {
@@ -357,7 +359,7 @@ struct Bars: View {
 // MARK: - Expanded
 
 struct Expanded: View {
-    let s: NotchState, music: Music, clip: Clip, agents: Agents, notifs: Notifs, stats: Stats, bridge: Bridge
+    let s: NotchState, music: Music, clip: Clip, agents: Agents, notifs: Notifs, stats: Stats, bridge: Bridge, updater: AppUpdater, mixer: Mixer
     @State private var boot = SMAppService.mainApp.status == .enabled
     @Namespace private var ns
 
@@ -403,16 +405,17 @@ struct Expanded: View {
             Group {
                 switch s.tab {
                 case .agents: AgentsPane(agents: agents, bridge: bridge)
-                case .music: MusicPane(m: music)
+                case .music: MusicPane(m: music, mixer: mixer)
                 case .clip: ClipPane(clip: clip)
                 case .notes: NotesPane()
                 case .cal: CalPane()
                 case .github: GitHubCalendarPane()
                 case .msgs: MsgsPane(n: notifs)
-                case .sys: SysPane(st: stats)
+                case .sys: SysPane(st: stats, updater: updater)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipped()  // a pane that runs tall must never shove the tab bar off the top
             .id(s.tab)
             .transition(.opacity.combined(with: .offset(y: 6)))
         }
@@ -480,6 +483,18 @@ struct AgentsPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Caps(text: "AI reaction sounds")
+                Spacer()
+                Button { agents.soundsEnabled.toggle() } label: {
+                    Image(systemName: agents.soundsEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(agents.soundsEnabled ? Color.neon : Color.fg3)
+                }
+                .buttonStyle(Press())
+                .help(agents.soundsEnabled ? "Mute AI reaction sounds" : "Enable AI reaction sounds")
+                .accessibilityLabel(agents.soundsEnabled ? "Mute AI reaction sounds" : "Enable AI reaction sounds")
+            }
             if !bridge.asks.isEmpty {
                 ScrollView {
                     VStack(spacing: 6) {
@@ -856,11 +871,32 @@ struct AskCard: View {
 // MARK: - Music
 
 struct MusicPane: View {
-    let m: Music
+    let m: Music, mixer: Mixer
 
     var body: some View {
         if m.app == nil {
-            Empty(icon: "music.note", title: "Nothing playing", sub: "open Apple Music or Spotify")
+            if mixer.apps.isEmpty {
+                Empty(icon: "music.note", title: "Nothing playing", sub: "open Apple Music or Spotify")
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Caps(text: "app volume")
+                    MixerList(mixer: mixer)
+                }
+            }
+        } else if mixer.shown {
+            VStack(spacing: 8) {
+                HStack(spacing: 12) {
+                    art(48)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(m.title).font(sans(14, .bold)).lineLimit(1)
+                        Text(m.artist).font(sans(12)).foregroundStyle(Color.fg2).lineLimit(1)
+                    }
+                    Spacer()
+                    controls
+                }
+                MixerList(mixer: mixer).frame(maxHeight: .infinity)
+                progress
+            }
         } else if !m.lyrics.isEmpty {
             VStack(spacing: 8) {
                 HStack(spacing: 12) {
@@ -933,6 +969,10 @@ struct MusicPane: View {
             Button { m.send("next track") } label: { Image(systemName: "forward.fill") }
             Image(systemName: "speaker.wave.2.fill").font(.system(size: 10)).foregroundStyle(Color.fg3).padding(.leading, 4)
             Scrub(value: m.volume / 100, color: .fg2) { m.setVolume($0 * 100) }.frame(width: 80)
+            Button { withAnimation(spring) { mixer.shown.toggle() } } label: {
+                Pill(icon: "slider.vertical.3", text: "mixer", color: mixer.shown ? .neon : .fg3)
+            }
+            .help(mixer.shown ? "hide the per-app volume mixer" : "set the volume of each app playing sound")
             Button { withAnimation(spring) { m.lyricsOn.toggle() } } label: {
                 Pill(icon: "music.note.list", text: "lyrics", color: m.lyricsOn ? .neon : .fg3)
             }
@@ -947,6 +987,60 @@ struct MusicPane: View {
         .font(.system(size: 14, weight: .semibold))
         .foregroundStyle(Color.fg)
         .buttonStyle(Press())
+    }
+}
+
+/// Per-app volume: one slider for every app that is (or just was) playing sound.
+struct MixerList: View {
+    let mixer: Mixer
+
+    var body: some View {
+        if !Mixer.supported {
+            Empty(icon: "slider.vertical.3", title: "Per-app volume needs macOS 14.2", sub: "update macOS to use the mixer")
+        } else if mixer.apps.isEmpty {
+            Empty(icon: "speaker.slash.fill", title: "No app is playing sound", sub: "apps show up here as they play")
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                if let e = mixer.error { Caps(text: e, color: .amber) }
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 6) {
+                        ForEach(mixer.apps) { row($0) }
+                    }
+                }
+                .scrollIndicators(.never)
+            }
+        }
+    }
+
+    func row(_ a: Mixer.App) -> some View {
+        let muted = mixer.isMuted(a.id)
+        let v = muted ? 0 : mixer.level(a.id)
+        return HStack(spacing: 8) {
+            Group {
+                if let i = a.icon { Image(nsImage: i).resizable() }
+                else { Image(systemName: "app.dashed").foregroundStyle(Color.fg3) }
+            }
+            .frame(width: 18, height: 18)
+            .opacity(a.playing ? 1 : 0.5)
+            Text(a.name).font(sans(11, .medium)).foregroundStyle(a.playing ? Color.fg : Color.fg3).lineLimit(1)
+                .frame(width: 84, alignment: .leading)
+                .onTapGesture(count: 2) { mixer.reset(a.id) }
+                .help("double-click to reset to 100%")
+            Scrub(value: v, color: muted ? .fg3 : .hot, live: true) { mixer.setLevel(a.id, $0) }
+            Text("\(Int((v * 100).rounded()))").font(mono(9, .medium)).monospacedDigit().foregroundStyle(Color.fg3)
+                .frame(width: 22, alignment: .trailing)
+            Button { mixer.toggleMute(a.id) } label: {
+                Image(systemName: muted ? "speaker.slash.fill" : v < 0.5 ? "speaker.fill" : "speaker.wave.2.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(muted ? Color.hot : Color.fg2)
+                    .frame(width: 16)
+            }
+            .buttonStyle(Press())
+            .help(muted ? "unmute \(a.name)" : "mute \(a.name)")
+            .accessibilityLabel(muted ? "Unmute \(a.name)" : "Mute \(a.name)")
+        }
+        .padding(.horizontal, 8).frame(height: 28)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 
@@ -1027,7 +1121,10 @@ let lyricSwap = AnyTransition.asymmetric(
 
 /// Drag/click-to-set bar. Shows the drag live, commits on release.
 struct Scrub: View {
-    let value: Double, color: Color, set: (Double) -> Void
+    let value: Double, color: Color
+    /// Report every drag step, not just the release (volume should follow the finger).
+    var live = false
+    let set: (Double) -> Void
     @State private var drag: Double?
     @State private var hover = false
 
@@ -1042,7 +1139,7 @@ struct Scrub: View {
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { drag = $0.location.x / g.size.width }
+                .onChanged { drag = $0.location.x / g.size.width; if live { set(min(1, max(0, drag!))) } }
                 .onEnded { set(min(1, max(0, $0.location.x / g.size.width))); drag = nil })
             .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
         }

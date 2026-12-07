@@ -264,6 +264,7 @@ func load(_ f: Double) -> Color { f > 0.85 ? .hot : f > 0.6 ? .amber : .volt }
 
 struct SysPane: View {
     let st: Stats
+    let updater: AppUpdater
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -397,6 +398,7 @@ struct SysPane: View {
                     }
                 }
             }
+            UpdateControl(updater: updater)
         }
         .padding(10).frame(maxHeight: .infinity, alignment: .top)
         .card(.volt)

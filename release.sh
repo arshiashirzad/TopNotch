@@ -6,8 +6,9 @@ V=${1:?usage: ./release.sh <version> [notes]}
 [[ -z $(git status --porcelain) ]] || { echo "commit your changes first"; exit 1; }
 VERSION=$V ./build.sh
 ./dmg.sh
+ditto -c -k --sequesterRsrc --keepParent /Applications/TopNotch.app TopNotch-macOS.zip
 git tag "v$V" && git push origin "v$V"
-gh release create "v$V" TopNotch.dmg --title "TopNotch $V" --notes "${2:-}
+gh release create "v$V" TopNotch.dmg TopNotch-macOS.zip --title "TopNotch $V" --notes "${2:-}
 
 ## Install
 1. Download **TopNotch.dmg**, open it, drag **TopNotch** onto **Applications**.
