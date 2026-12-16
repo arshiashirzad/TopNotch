@@ -3,6 +3,7 @@
 A geeky Dynamic Island for the MacBook notch. Hover the notch and it springs open into a black HUD panel.
 
 - **AI sessions:** live Claude Code and Codex sessions, with their project, model and current activity. Claude Code prompts can be approved or answered from the notch; Claude usage limits and activity are also available.
+- **TV** lists YouTube videos, Twitch and Kick streams, and direct media links across Chrome windows. **All tabs** lets you open other video sites in the notch when their players support WebKit. Choose one to play under the notch, or choose **Auto-hide** to reveal it on hover. TopNotch has its own player and sign-in session. Pause the source tab if it is already playing.
 - **Music:** Apple Music and Spotify controls, album art and seeking, plus time-synced lyrics from [LRCLIB](https://lrclib.net). The line being sung right now can show big under the notch. A per-app mixer gives every app playing sound (Chrome, Zoom, Spotify…) its own volume slider and mute (macOS 14.2+).
 - **Drop shelf:** a liquid tab on the right screen edge, above the Dock. Drag files, images, links or text near it and it swells into a drop target; drag them back out into any app, or share, copy and reveal them. New screenshots pop out of it with a thumbnail to drag into a chat, copy or delete.
 - **Clipboard:** history of what you copy. Password-manager copies are skipped, and nothing is stored on disk.
@@ -36,6 +37,7 @@ This builds a release binary, wraps it in `/Applications/TopNotch.app`, signs it
 
 | Feature | Permission |
 |---|---|
+| TV tab list | Automation → Google Chrome (asked when you open TV) |
 | Music control | Automation → Music / Spotify (asked on first use) |
 | Jump to Claude session | Automation → the session's terminal app (asked on first use) |
 | Messages (history) | Full Disk Access (reads Notification Center's database) |

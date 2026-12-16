@@ -13,7 +13,7 @@ import SwiftUI
     }
 }
 
-enum Tab: String, CaseIterable { case agents = "ai", music, clip, notes, cal, github, msgs, sys }
+enum Tab: String, CaseIterable { case agents = "ai", music, tv, clip, notes, cal, github, msgs, sys }
 
 /// A few seconds of news: the island drops into a card. Hovering it opens `tab`.
 struct Flash: Equatable {
@@ -24,6 +24,19 @@ struct Flash: Equatable {
     var open = false
     var tab: Tab = .agents
     var notch = CGSize(width: 190, height: 32)
+    static let standardSize = CGSize(width: 760, height: 280)
+    static func expandedSize(for size: TVSize) -> CGSize {
+        let base = TVSize.small.dimensions
+        return CGSize(width: standardSize.width + size.dimensions.width - base.width,
+                      height: standardSize.height + size.dimensions.height - base.height)
+    }
+    var expandedSize: CGSize { Self.expandedSize(for: tab == .tv ? tv.size : .small) }
+    static let collapsedFlare: CGFloat = 7
+    var pinnedTVSize: CGSize {
+        let bodyWidth = max(notch.width + 2 * 96, tv.dimensions.width)
+        return CGSize(width: bodyWidth + 2 * Self.collapsedFlare, height: notch.height + tv.dimensions.height)
+    }
+    let tv = NotchTV()
     var flash: Flash?
 }
 
@@ -37,8 +50,8 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
 }
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
-    static let canvas = CGSize(width: 860, height: 340)  // transparent window; the shape animates inside it
-    static let openSize = CGSize(width: 760, height: 280)
+    static let largestPanel = NotchState.expandedSize(for: .wide)
+    static let canvas = CGSize(width: largestPanel.width + 100, height: largestPanel.height + 60)
     static let toast = CGSize(width: 440, height: 40)  // the strip under the notch
 
     let state = NotchState()
@@ -264,11 +277,13 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
             if inside && !inToast { withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { state.flash = nil } }
             inToast = inside
         }
-        let size = state.open ? Self.openSize : CGSize(width: state.notch.width + 40, height: state.notch.height)
+        let mini = !state.open && state.tv.pinned && state.tv.selection != nil && state.flash == nil
+        let collapsedSize = mini ? state.pinnedTVSize : CGSize(width: state.notch.width + 40, height: state.notch.height)
+        let size = state.open ? state.expandedSize : collapsedSize
         let island = NSRect(x: f.midX - size.width / 2, y: f.maxY - size.height, width: size.width, height: size.height)
         let hot = island.insetBy(dx: state.open ? -8 : -2, dy: state.open ? -8 : -2)
         // the window is bigger than the island: only the island itself may swallow clicks, the rest passes through
-        if state.open, NSEvent.pressedMouseButtons == 0 { panel.ignoresMouseEvents = !island.contains(p) }
+        if NSEvent.pressedMouseButtons == 0 { panel.ignoresMouseEvents = !(state.open || mini) || !island.contains(p) }
         if hot.contains(p) {
             closeWork?.cancel(); closeWork = nil
             if !state.open, openWork == nil {
@@ -286,7 +301,7 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
             }
         } else if !state.open {
             openWork?.cancel(); openWork = nil
-        } else if state.open, closeWork == nil, !panel.isKeyWindow {
+        } else if state.open, closeWork == nil, !panel.isKeyWindow || state.tab == .tv {
             let w = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.setOpen(false) } }
             closeWork = w
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: w)
@@ -320,6 +335,25 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
 
 /// `TopNotch --selftest`: parser + 5h-window math, then a dry scan of your real logs.
 func selftest() {
+    let video = "dQw4w9WgXcQ"
+    for link in ["https://www.youtube.com/watch?v=\(video)&list=PL", "https://m.youtube.com/shorts/\(video)",
+                 "https://youtube.com/live/\(video)", "https://youtu.be/\(video)?t=12"] {
+        precondition(TVTab(id: "1", title: "", address: link)?.playerURL.path == "/embed/\(video)")
+    }
+    for link in ["https://www.youtube.com/feed/subscriptions", "https://notyoutube.com/watch?v=\(video)",
+                 "https://www.youtube.com/watch?v=short"] {
+        precondition(TVTab(id: "2", title: "", address: link)?.source == .page)
+    }
+    for (address, target) in [
+        ("https://kick.com/example-stream", "https://player.kick.com/example-stream?autoplay=true"),
+        ("https://www.twitch.tv/example_stream", "https://www.twitch.tv/popout/example_stream/player"),
+        ("https://media.example/live.m3u8?token=test", "https://media.example/live.m3u8?token=test")
+    ] {
+        let tab = TVTab(id: "3", title: "Stream", address: address)
+        precondition(tab?.isStream == true && tab?.playerURL.absoluteString == target)
+    }
+    precondition(TVTab(id: "4", title: "", address: "https://twitch.tv/directory")?.source == .page)
+    precondition(TVTab(id: "5", title: "", address: "chrome://settings") == nil)
     let tool: [String: Any] = ["type": "assistant", "message": ["stop_reason": "tool_use",
         "content": [["type": "tool_use", "name": "Bash", "input": ["command": "ls"]]]]]
     precondition(Agents.status(tool)! == (.run, "Bash › ls"))

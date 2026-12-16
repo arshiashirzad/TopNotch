@@ -28,7 +28,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>LSUIElement</key><true/>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
-  <key>NSAppleEventsUsageDescription</key><string>TopNotch controls Spotify and Music.</string>
+  <key>NSAppleEventsUsageDescription</key><string>TopNotch controls Spotify and Music and lists web tabs in Google Chrome for notch TV.</string>
   <key>NSAudioCaptureUsageDescription</key><string>TopNotch sets the volume of each app from the Music mixer.</string>
 </dict></plist>
 PLIST
