@@ -1,5 +1,6 @@
 import AppKit
 import SQLite3
+import SwiftUI
 import ApplicationServices
 
 // MARK: - Music (Spotify + Apple Music over AppleScript)
@@ -14,7 +15,8 @@ import ApplicationServices
     var dur: Double = 1
     var volume: Double = 50
     var stamp = Date()
-    var art: NSImage?
+    var art: NSImage? { didSet { tint = art?.sleeveTint ?? .hot } }
+    private(set) var tint = Color.hot  // the Music tab's color, taken from the cover
     var lyrics: [(t: Double, text: String)] = []   // synced, from lrclib.net
     var island = UserDefaults.standard.object(forKey: "island") as? Bool ?? true {  // live lyric under the notch
         didSet { UserDefaults.standard.set(island, forKey: "island") }
@@ -186,7 +188,7 @@ import ApplicationServices
         let pb = NSPasteboard.general
         guard pb.changeCount != count else { return }
         count = pb.changeCount
-        guard pb.types?.contains(Self.concealed) != true,
+        guard Prefs.shared[.clipHistory], pb.types?.contains(Self.concealed) != true,
               let s = pb.string(forType: .string),
               !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         items.removeAll { $0 == s }

@@ -15,6 +15,9 @@ A geeky Dynamic Island for the MacBook notch. Hover the notch and it springs ope
 - **In-app updates:** check GitHub Releases from the System tab. When a newer release is available, TopNotch downloads and installs it, then relaunches itself.
 - **Messages:** WhatsApp, Telegram and Slack notifications show up instantly as a card on the notch, with each app's unread badge on the closed notch.
 
+- **Control window:** open TopNotch from Applications to choose which tiles sit on the Home, Work and Mac pages, with a live preview, and to switch background features on or off.
+- **Optional tiles:** a focus timer, weather for a city you pick (from [Open-Meteo](https://open-meteo.com); your location is never read) and an app launcher.
+
 Native SwiftUI. No dependencies, no Xcode project.
 
 ## Download

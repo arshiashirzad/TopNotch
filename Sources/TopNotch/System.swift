@@ -37,7 +37,7 @@ struct Proc: Equatable, Identifiable {
     /// Power and thermal news for the notch: plugged in, unplugged, battery low, running hot.
     @ObservationIgnored var onEvent: ((Flash) -> Void)?
 
-    @ObservationIgnored private var watching = false  // the pane is on screen: only then do we pay for `ps`
+    @ObservationIgnored private var watchers = 0  // views on screen that list processes: only then do we pay for `ps`
     @ObservationIgnored private let q = DispatchQueue(label: "topnotch.stats")
     @ObservationIgnored private var lastTicks: (busy: UInt64, total: UInt64)?  // q only
     @ObservationIgnored private var lastNet: [String: (i: UInt32, o: UInt32)] = [:]  // q only
@@ -51,12 +51,12 @@ struct Proc: Equatable, Identifiable {
     }
 
     func watch(_ on: Bool) {
-        watching = on
+        watchers = max(0, watchers + (on ? 1 : -1))
         if on { q.async { [weak self] in let t = Self.topProcs(); DispatchQueue.main.async { self?.top = t } } }
     }
 
     func poll() {
-        let watch = watching, slow = n % 15 == 0  // disk every 30s
+        let watch = watchers > 0, slow = n % 15 == 0  // disk every 30s
         n += 1
         q.async { [weak self] in
             guard let self else { return }

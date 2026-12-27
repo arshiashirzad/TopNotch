@@ -72,7 +72,12 @@ let symbols = Tab.allCases.map(\.icon) + [
     "chevron.left", "chevron.right", "arrow.uturn.backward",
     "slider.vertical.3", "speaker.slash.fill", "speaker.fill", "app.dashed",
     "arrow.down.circle",
-]
+    "house.fill", "briefcase.fill", "ellipsis", "slider.horizontal.3", "cup.and.saucer.fill", "rectangle.dashed", "moon.fill", "clock.fill",
+    "gearshape.fill", "questionmark.circle.fill", "exclamationmark.triangle.fill", "arrow.left.arrow.right", "chevron.up", "chevron.down",
+    "arrow.counterclockwise", "sun.max.fill", "cloud.sun.fill", "cloud.fill", "cloud.fog.fill", "cloud.drizzle.fill", "cloud.snow.fill",
+    "cloud.bolt.rain.fill", "cloud.rain.fill",
+    "tv.fill", "play.circle",
+] + Widget.allCases.map(\.icon)
 
 /// Small uppercase mono label — the "HUD" voice.
 struct Caps: View {
@@ -169,7 +174,7 @@ struct NotchView: View {
     var flare: CGFloat { s.open ? 14 : NotchState.collapsedFlare }
     var lyricIsland: Bool { !s.open && !(s.tv.pinned && s.tv.selection != nil) && music.island && music.playing && !music.lyrics.isEmpty }
     var toast: Flash? { s.open ? nil : s.flash }
-    var accent: Color { toast?.color ?? (s.open ? s.tab.accent : .hot) }
+    var accent: Color { toast?.color ?? (s.open && s.tab != .music ? s.tab.accent : music.tint) }
     var glow: Double { s.open ? 1 : toast != nil ? 1.8 : lyricIsland ? 0.55 : 0 }
 
     var size: CGSize {
@@ -188,11 +193,12 @@ struct NotchView: View {
                 Group {
                     LinearGradient(colors: [.black, .panel], startPoint: .top, endPoint: .bottom)
                     if s.open, s.tab == .music, let art = music.art {  // album art as ambient light
-                        Image(nsImage: art).resizable().aspectRatio(contentMode: .fill).blur(radius: 60).opacity(0.3)
+                        Image(nsImage: art).resizable().aspectRatio(contentMode: .fill).blur(radius: 60).opacity(0.42)
+                        LinearGradient(colors: [.black.opacity(0.7), .black.opacity(0.15)], startPoint: .top, endPoint: .bottom)
                     }
                     RadialGradient(colors: [accent.opacity(0.26 * glow), .clear], center: UnitPoint(x: 0.5, y: 1.25),
                                    startRadius: 0, endRadius: 420)
-                    DotGrid()
+                    if !s.open || s.tab != .music { DotGrid() }  // the sleeve's own light is the texture there
                 }
                 .opacity(glow > 0 ? 1 : 0)
             }
@@ -273,7 +279,7 @@ struct Collapsed: View {
                         if let a = music.art {
                             Image(nsImage: a).resizable().frame(width: 15, height: 15).clipShape(RoundedRectangle(cornerRadius: 4))
                         }
-                        Bars(on: true)
+                        Bars(on: true, color: music.tint)
                     }
                 }
             }
@@ -377,7 +383,7 @@ struct Bars: View {
 
 struct Expanded: View {
     let s: NotchState, music: Music, clip: Clip, agents: Agents, notifs: Notifs, stats: Stats, bridge: Bridge, updater: AppUpdater, mixer: Mixer
-    @State private var boot = SMAppService.mainApp.status == .enabled
+    @State private var hovered: Tab?
     @Namespace private var ns
 
     var body: some View {
@@ -390,29 +396,7 @@ struct Expanded: View {
                 }
                 .frame(maxWidth: .infinity)
                 Color.clear.frame(width: s.notch.width + 16)
-                HStack(spacing: 12) {
-                    Spacer(minLength: 0)
-                    Button { toggleBoot() } label: {
-                        Image(systemName: boot ? "bolt.circle.fill" : "bolt.circle")
-                            .foregroundStyle(boot ? Color.neon : Color.fg3)
-                    }
-                    .help(boot ? "Launches at login — click to stop" : "Launch at login")
-                    Button { NSApp.terminate(nil) } label: { Image(systemName: "power").foregroundStyle(Color.hot.opacity(0.85)) }
-                        .help("Quit TopNotch")
-                    TimelineView(.periodic(from: .now, by: 1)) { tl in
-                        HStack(spacing: 0) {
-                            Text(Jalali.short(tl.date)).font(sans(11, .medium)).foregroundStyle(Color.jade)
-                                .padding(.trailing, 7)
-                                .onTapGesture { withAnimation(spring) { s.tab = .cal } }
-                                .help(Jalali.long(tl.date))
-                            Text(tl.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute()).foregroundStyle(Color.fg)
-                            Text(tl.date, format: .dateTime.second(.twoDigits)).foregroundStyle(Color.fg3)
-                                .padding(.leading, 3)
-                        }
-                        .font(mono(11, .semibold)).monospacedDigit()
-                    }
-                }
-                .font(.system(size: 12, weight: .semibold))
+                IslandControls(s: s)
                 .frame(maxWidth: .infinity)
             }
             .lineLimit(1)
@@ -441,32 +425,66 @@ struct Expanded: View {
         .foregroundStyle(Color.fg)
     }
 
+    /// Every tab gets the same slot and the highlight slides between them. Eight slots fill the space beside the notch,
+    /// so the name lives in the tooltip: a label here gets squeezed to nothing and leaves a lopsided pill.
     func tab(_ t: Tab) -> some View {
-        let on = s.tab == t
+        let on = s.tab == t, tint = t == .music ? music.tint : t.accent
         return Button { withAnimation(spring) { s.tab = t } } label: {
-            HStack(spacing: 5) {
-                Image(systemName: t.icon).font(.system(size: 11, weight: .semibold))
-                if on { Text(t.label).font(mono(10, .bold)).transition(.opacity.combined(with: .scale(scale: 0.7, anchor: .leading))) }
-            }
-            .foregroundStyle(on ? t.accent : Color.fg3)
-            .padding(.horizontal, 6).frame(height: 22)
-            .background {
-                if on {
-                    Capsule().fill(t.accent.opacity(0.16))
-                        .overlay(Capsule().stroke(t.accent.opacity(0.4), lineWidth: 0.5))
-                        .matchedGeometryEffect(id: "tab", in: ns)
+            Image(systemName: t.icon).font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(on ? Color.black : hovered == t ? Color.fg : Color.fg2)
+                .frame(maxWidth: 29).frame(height: 22)
+                .background {
+                    if on {
+                        Capsule().fill(tint).matchedGeometryEffect(id: "tab", in: ns)
+                    } else if hovered == t {
+                        Capsule().fill(Color.white.opacity(0.1))
+                    }
                 }
-            }
-            .overlay(alignment: .topTrailing) {
-                if t == .msgs, notifs.unseen > 0, !on {
-                    Text("\(min(notifs.unseen, 99))").font(mono(8, .heavy)).foregroundStyle(.white)
-                        .padding(.horizontal, 3).frame(minWidth: 13, minHeight: 13)
-                        .background(Color.hot, in: Capsule())
-                        .offset(x: 4, y: -3)
+                .overlay(alignment: .topTrailing) {
+                    if t == .msgs, notifs.unseen > 0, !on {
+                        Text("\(min(notifs.unseen, 99))").font(mono(8, .heavy)).foregroundStyle(.white)
+                            .padding(.horizontal, 3).frame(minWidth: 13, minHeight: 13)
+                            .background(Color.hot, in: Capsule())
+                            .offset(x: 2, y: -3)
+                    }
                 }
+        }
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { if h { hovered = t } else if hovered == t { hovered = nil } } }
+        .help(t.label)
+        .accessibilityLabel(t.label)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Launch at login, quit, and today's date and time: the right half of the open island's top bar.
+struct IslandControls: View {
+    let s: NotchState
+    @State private var boot = SMAppService.mainApp.status == .enabled
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Spacer(minLength: 0)
+            Button { toggleBoot() } label: {
+                Image(systemName: boot ? "bolt.circle.fill" : "bolt.circle")
+                    .foregroundStyle(boot ? Color.neon : Color.fg3)
+            }
+            .help(boot ? "Launches at login — click to stop" : "Launch at login")
+            Button { NSApp.terminate(nil) } label: { Image(systemName: "power").foregroundStyle(Color.hot.opacity(0.85)) }
+                .help("Quit TopNotch")
+            TimelineView(.periodic(from: .now, by: 1)) { tl in
+                HStack(spacing: 0) {
+                    Text(Jalali.short(tl.date)).font(sans(11, .medium)).foregroundStyle(Color.jade)
+                        .padding(.trailing, 7)
+                        .onTapGesture { withAnimation(spring) { s.tab = .cal } }
+                        .help(Jalali.long(tl.date))
+                    Text(tl.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)).foregroundStyle(Color.fg)
+                    Text(tl.date, format: .dateTime.second(.twoDigits)).foregroundStyle(Color.fg3)
+                        .padding(.leading, 3)
+                }
+                .font(mono(11, .semibold)).monospacedDigit()
             }
         }
-        .help(t.label)
+        .font(.system(size: 12, weight: .semibold))
     }
 
     func toggleBoot() {
@@ -476,9 +494,10 @@ struct Expanded: View {
 }
 
 struct Press: ButtonStyle {
+    var depth = 0.86  // big tiles sink less than small buttons
     func makeBody(configuration c: Configuration) -> some View {
         c.label.contentShape(Rectangle())
-            .scaleEffect(c.isPressed ? 0.86 : 1)
+            .scaleEffect(c.isPressed ? depth : 1)
             .animation(.spring(response: 0.2, dampingFraction: 0.6), value: c.isPressed)
     }
 }
@@ -886,285 +905,6 @@ struct AskCard: View {
     }
 }
 
-// MARK: - Music
-
-struct MusicPane: View {
-    let m: Music, mixer: Mixer
-
-    var body: some View {
-        if m.app == nil {
-            if mixer.apps.isEmpty {
-                Empty(icon: "music.note", title: "Nothing playing", sub: "open Apple Music or Spotify")
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    Caps(text: "app volume")
-                    MixerList(mixer: mixer)
-                }
-            }
-        } else if mixer.shown {
-            VStack(spacing: 8) {
-                HStack(spacing: 12) {
-                    art(48)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(m.title).font(sans(14, .bold)).lineLimit(1)
-                        Text(m.artist).font(sans(12)).foregroundStyle(Color.fg2).lineLimit(1)
-                    }
-                    Spacer()
-                    controls
-                }
-                MixerList(mixer: mixer).frame(maxHeight: .infinity)
-                progress
-            }
-        } else if !m.lyrics.isEmpty {
-            VStack(spacing: 8) {
-                HStack(spacing: 12) {
-                    art(48)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(m.title).font(sans(14, .bold)).lineLimit(1)
-                        Text(m.artist).font(sans(12)).foregroundStyle(Color.fg2).lineLimit(1)
-                    }
-                    Spacer()
-                    controls
-                }
-                LyricsNow(m: m, size: 46).frame(maxHeight: .infinity)
-                progress
-            }
-        } else {
-            HStack(alignment: .top, spacing: 18) {
-                art(150)
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 8) {
-                        Pill(icon: "music.note", text: m.app!, color: .hot)
-                        Bars(on: m.playing)
-                    }
-                    .padding(.bottom, 2)
-                    Text(m.title).font(sans(19, .bold)).lineLimit(1)
-                    Text(m.artist).font(sans(13, .medium)).foregroundStyle(Color.fg2).lineLimit(1)
-                    Text(m.album).font(sans(11)).foregroundStyle(Color.fg3).lineLimit(1)
-                    Spacer(minLength: 2)
-                    progress
-                    controls
-                }
-            }
-        }
-    }
-
-    func art(_ side: CGFloat) -> some View {
-        Group {
-            if let a = m.art { Image(nsImage: a).resizable().aspectRatio(contentMode: .fill) }
-            else { Color.white.opacity(0.06).overlay(Image(systemName: "music.note").font(.system(size: side / 3)).foregroundStyle(Color.hot)) }
-        }
-        .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: side / 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: side / 12, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.5), radius: side / 10, y: side / 30)
-        .scaleEffect(m.playing ? 1 : 0.94)
-        .animation(spring, value: m.playing)
-    }
-
-    var progress: some View {
-        TimelineView(.animation(paused: !m.playing)) { tl in
-            let now = m.now(tl.date)
-            VStack(spacing: 3) {
-                Scrub(value: now / m.dur, color: .hot) { m.seek($0 * m.dur) }
-                HStack { Text(hhmm(now)); Spacer(); Text("-" + hhmm(m.dur - now)) }
-                    .font(mono(9, .medium)).monospacedDigit().foregroundStyle(Color.fg3)
-            }
-        }
-    }
-
-    var controls: some View {
-        HStack(spacing: 16) {
-            Button { m.send("previous track") } label: { Image(systemName: "backward.fill") }
-            Button { m.toggle() } label: {
-                Image(systemName: m.playing ? "pause.fill" : "play.fill")
-                    .font(.system(size: 15, weight: .bold)).foregroundStyle(.black)
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 34, height: 34)
-                    .background(Color.white, in: Circle())
-                    .shadow(color: .hot.opacity(m.playing ? 0.5 : 0), radius: 10)
-            }
-            Button { m.send("next track") } label: { Image(systemName: "forward.fill") }
-            Image(systemName: "speaker.wave.2.fill").font(.system(size: 10)).foregroundStyle(Color.fg3).padding(.leading, 4)
-            Scrub(value: m.volume / 100, color: .fg2) { m.setVolume($0 * 100) }.frame(width: 80)
-            Button { withAnimation(spring) { mixer.shown.toggle() } } label: {
-                Pill(icon: "slider.vertical.3", text: "mixer", color: mixer.shown ? .neon : .fg3)
-            }
-            .help(mixer.shown ? "hide the per-app volume mixer" : "set the volume of each app playing sound")
-            Button { withAnimation(spring) { m.lyricsOn.toggle() } } label: {
-                Pill(icon: "music.note.list", text: "lyrics", color: m.lyricsOn ? .neon : .fg3)
-            }
-            .help(m.lyricsOn ? "lyrics on — click to turn them off" : "lyrics off — click to turn them on")
-            if m.lyricsOn {
-                Button { m.island.toggle() } label: {
-                    Pill(icon: "captions.bubble.fill", text: "island", color: m.island ? .neon : .fg3)
-                }
-                .help("show the live lyric line under the notch while music plays")
-            }
-        }
-        .font(.system(size: 14, weight: .semibold))
-        .foregroundStyle(Color.fg)
-        .buttonStyle(Press())
-    }
-}
-
-/// Per-app volume: one slider for every app that is (or just was) playing sound.
-struct MixerList: View {
-    let mixer: Mixer
-
-    var body: some View {
-        if !Mixer.supported {
-            Empty(icon: "slider.vertical.3", title: "Per-app volume needs macOS 14.2", sub: "update macOS to use the mixer")
-        } else if mixer.apps.isEmpty {
-            Empty(icon: "speaker.slash.fill", title: "No app is playing sound", sub: "apps show up here as they play")
-        } else {
-            VStack(alignment: .leading, spacing: 6) {
-                if let e = mixer.error { Caps(text: e, color: .amber) }
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 6) {
-                        ForEach(mixer.apps) { row($0) }
-                    }
-                }
-                .scrollIndicators(.never)
-            }
-        }
-    }
-
-    func row(_ a: Mixer.App) -> some View {
-        let muted = mixer.isMuted(a.id)
-        let v = muted ? 0 : mixer.level(a.id)
-        return HStack(spacing: 8) {
-            Group {
-                if let i = a.icon { Image(nsImage: i).resizable() }
-                else { Image(systemName: "app.dashed").foregroundStyle(Color.fg3) }
-            }
-            .frame(width: 18, height: 18)
-            .opacity(a.playing ? 1 : 0.5)
-            Text(a.name).font(sans(11, .medium)).foregroundStyle(a.playing ? Color.fg : Color.fg3).lineLimit(1)
-                .frame(width: 84, alignment: .leading)
-                .onTapGesture(count: 2) { mixer.reset(a.id) }
-                .help("double-click to reset to 100%")
-            Scrub(value: v, color: muted ? .fg3 : .hot, live: true) { mixer.setLevel(a.id, $0) }
-            Text("\(Int((v * 100).rounded()))").font(mono(9, .medium)).monospacedDigit().foregroundStyle(Color.fg3)
-                .frame(width: 22, alignment: .trailing)
-            Button { mixer.toggleMute(a.id) } label: {
-                Image(systemName: muted ? "speaker.slash.fill" : v < 0.5 ? "speaker.fill" : "speaker.wave.2.fill")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(muted ? Color.hot : Color.fg2)
-                    .frame(width: 16)
-            }
-            .buttonStyle(Press())
-            .help(muted ? "unmute \(a.name)" : "mute \(a.name)")
-            .accessibilityLabel(muted ? "Unmute \(a.name)" : "Mute \(a.name)")
-        }
-        .padding(.horizontal, 8).frame(height: 28)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-    }
-}
-
-/// The line being sung right now — nothing else. Swaps with a blur-slide, fills karaoke-style as it's sung.
-struct LyricsNow: View {
-    let m: Music, size: CGFloat
-
-    var body: some View {
-        TimelineView(.animation(paused: !m.playing)) { tl in
-            let cur = m.line(at: m.now(tl.date))
-            ZStack {
-                if let c = cur, !c.text.isEmpty {
-                    LyricLine(text: c.text, p: c.p, size: size).id(c.i).transition(lyricSwap)
-                } else {
-                    Bars(on: m.playing).scaleEffect(size / 18).id(cur?.i ?? -1).transition(lyricSwap)  // instrumental
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(.spring(response: 0.45, dampingFraction: 0.8), value: cur?.i)
-        }
-    }
-}
-
-struct LyricLine: View {
-    let text: String, p: Double, size: CGFloat
-
-    /// Persian/Arabic/Hebrew lines are sung right to left: fill and shine start from the right.
-    static func isRTL(_ s: String) -> Bool {
-        var rtl = 0, ltr = 0
-        for u in s.unicodeScalars where u.properties.isAlphabetic {
-            let v = u.value
-            if (0x0590...0x08FF).contains(v) || (0xFB1D...0xFDFF).contains(v) || (0xFE70...0xFEFF).contains(v) { rtl += 1 } else { ltr += 1 }
-        }
-        return rtl > ltr
-    }
-
-    var body: some View {
-        let f = Font.system(size: size, weight: .black).width(.condensed)
-        let rtl = Self.isRTL(text)
-        Text(text).font(f).foregroundStyle(Color.white.opacity(0.32))
-            .overlay {
-                // sung part: polished white-chrome, a highlight sweeping across, soft white glow
-                TimelineView(.animation) { tl in
-                    let x = -0.25 + 1.5 * (tl.date.timeIntervalSinceReferenceDate / 2.4).truncatingRemainder(dividingBy: 1)
-                    Text(text).font(f)
-                        .foregroundStyle(LinearGradient(colors: [.white, Color(white: 0.9), Color(white: 0.68), Color(white: 0.95)],
-                                                        startPoint: .top, endPoint: .bottom))
-                        .overlay {
-                            LinearGradient(stops: [.init(color: .clear, location: x - 0.1), .init(color: .white, location: x),
-                                                   .init(color: .clear, location: x + 0.1)],
-                                           startPoint: rtl ? .topTrailing : .topLeading, endPoint: rtl ? .bottomLeading : .bottomTrailing)
-                                .mask(Text(text).font(f))
-                                .blendMode(.plusLighter)
-                        }
-                        .mask {
-                            GeometryReader { g in
-                                Rectangle().frame(width: g.size.width * p).frame(maxWidth: .infinity, alignment: rtl ? .trailing : .leading)
-                            }
-                        }
-                        .shadow(color: .white.opacity(0.5), radius: size / 7)
-                }
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.4)
-            .padding(.horizontal, 8)
-    }
-}
-
-struct Blur: ViewModifier {
-    let r: CGFloat
-    func body(content: Content) -> some View { content.blur(radius: r) }
-}
-
-let lyricSwap = AnyTransition.asymmetric(
-    insertion: .opacity.combined(with: .offset(y: 16)).combined(with: .scale(scale: 0.92))
-        .combined(with: .modifier(active: Blur(r: 10), identity: Blur(r: 0))),
-    removal: .opacity.combined(with: .offset(y: -16)).combined(with: .modifier(active: Blur(r: 10), identity: Blur(r: 0))))
-
-/// Drag/click-to-set bar. Shows the drag live, commits on release.
-struct Scrub: View {
-    let value: Double, color: Color
-    /// Report every drag step, not just the release (volume should follow the finger).
-    var live = false
-    let set: (Double) -> Void
-    @State private var drag: Double?
-    @State private var hover = false
-
-    var body: some View {
-        GeometryReader { g in
-            let v = min(1, max(0, drag ?? value))
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.1))
-                Capsule().fill(color).frame(width: max(4, g.size.width * v)).shadow(color: color.opacity(0.6), radius: 4)
-            }
-            .frame(height: hover || drag != nil ? 7 : 4)
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { drag = $0.location.x / g.size.width; if live { set(min(1, max(0, drag!))) } }
-                .onEnded { set(min(1, max(0, $0.location.x / g.size.width))); drag = nil })
-            .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
-        }
-        .frame(height: 12)
-    }
-}
-
 // MARK: - Pane header
 
 struct Header<Trailing: View>: View {
@@ -1299,7 +1039,7 @@ struct MsgsPane: View {
                 HStack {
                     Text(x.title.isEmpty ? x.appName : x.title).font(sans(12, .semibold)).foregroundStyle(x.brand).lineLimit(1)
                     Spacer()
-                    Text(x.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute())
+                    Text(x.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
                         .font(mono(9, .medium)).foregroundStyle(Color.fg3)
                 }
                 Text(x.body).font(sans(12)).foregroundStyle(Color.fg).lineLimit(2)

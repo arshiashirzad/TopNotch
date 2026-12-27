@@ -17,12 +17,14 @@ enum Tab: String, CaseIterable { case agents = "ai", music, tv, clip, notes, cal
 
 /// A few seconds of news: the island drops into a card. Hovering it opens `tab`.
 struct Flash: Equatable {
-    let id = UUID(), icon: String, color: Color, app: String, title: String, body: String, tab: Tab, secs: Double
+    let id = UUID(), icon: String, color: Color, app: String, title: String, body: String, tab: Tab?, secs: Double
 }
 
 @Observable final class NotchState {
     var open = false
     var tab: Tab = .agents
+    var page: Page = .home
+    var detail = false  // false: the tile panel; true: `tab`'s full, wide view
     var notch = CGSize(width: 190, height: 32)
     static let standardSize = CGSize(width: 760, height: 280)
     static func expandedSize(for size: TVSize) -> CGSize {
@@ -31,9 +33,9 @@ struct Flash: Equatable {
                       height: standardSize.height + size.dimensions.height - base.height)
     }
     var expandedSize: CGSize { Self.expandedSize(for: tab == .tv ? tv.size : .small) }
-    static let collapsedFlare: CGFloat = 7
+    static let collapsedFlare: CGFloat = 7, wing: CGFloat = 110  // wing: room for the counters beside the closed notch
     var pinnedTVSize: CGSize {
-        let bodyWidth = max(notch.width + 2 * 96, tv.dimensions.width)
+        let bodyWidth = max(notch.width + 2 * Self.wing, tv.dimensions.width)
         return CGSize(width: bodyWidth + 2 * Self.collapsedFlare, height: notch.height + tv.dimensions.height)
     }
     let tv = NotchTV()
@@ -51,7 +53,8 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     static let largestPanel = NotchState.expandedSize(for: .wide)
-    static let canvas = CGSize(width: largestPanel.width + 100, height: largestPanel.height + 60)
+    /// Transparent window; the shape animates inside it. As wide as the largest TV, as tall as the tile panel.
+    static let canvas = CGSize(width: largestPanel.width + 100, height: max(620, largestPanel.height + 60))
     static let toast = CGSize(width: 440, height: 40)  // the strip under the notch
 
     let state = NotchState()
@@ -70,8 +73,10 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
     var panel: NotchPanel!
     var closeWork: DispatchWorkItem?
     var openWork: DispatchWorkItem?
-    /// How long the pointer has to rest on the notch before it opens, so sweeping across the menu bar doesn't pop it.
-    static let dwell = 0.12
+    var control: NSWindow?
+    /// The island just changed size under the pointer: don't close until the pointer has been inside the new shape.
+    var grace = false
+    var lastSize = CGSize.zero
     var inToast = false  // pointer was already over the toast; only a fresh touch dismisses it
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -84,7 +89,7 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         panel.ignoresMouseEvents = true
         panel.becomesKeyOnlyIfNeeded = true  // only text fields grab the keyboard (and pin it open)
-        panel.contentView = FirstClickHost(rootView: NotchView(s: state, music: music, clip: clip, agents: agents, notifs: notifs, stats: stats, bridge: bridge, updater: updater, mixer: mixer))
+        panel.contentView = FirstClickHost(rootView: BentoNotchView(s: state, music: music, clip: clip, agents: agents, notifs: notifs, stats: stats, bridge: bridge, updater: updater, mixer: mixer))
 
         // the drop shelf: a liquid tab on the right screen edge, above the Dock
         shelfWindow = NotchPanel(contentRect: .init(origin: .zero, size: Shelf.canvas),
@@ -109,7 +114,11 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
 
         place()
         panel.orderFrontRegardless()
-        shelfWindow.orderFrontRegardless()
+        applyFeatures()
+        FocusTimer.shared.onDone = { [weak self] m in
+            NSSound(named: "Glass")?.play()
+            self?.ping(Flash(icon: "timer", color: .hot, app: "Timer", title: "Time's up", body: "\(m) min", tab: nil, secs: 10))
+        }
 
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
@@ -136,6 +145,7 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
         agents.onDone = { [weak self] name in
             if self?.agents.soundsEnabled == true { NSSound(named: "Glass")?.play() }
+            guard Prefs.shared[.aiCards] else { return }
             self?.ping(Flash(icon: "checkmark.seal.fill", color: .neon, app: "Claude Code", title: name,
                              body: "done · your turn", tab: .agents, secs: 5))
         }
@@ -147,8 +157,9 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { if let self { self.bridge.discover(self.agents.live) } }
         }
-        stats.onEvent = { [weak self] f in self?.ping(f) }
+        stats.onEvent = { [weak self] f in if Prefs.shared[.systemCards] { self?.ping(f) } }
         notifs.onNew = { [weak self] n in
+            guard Prefs.shared[.messageCards] else { return }
             // who texted, never what: "Mani → arshyrzd" (Telegram multi-account) → "Mani"
             let who = n.title.components(separatedBy: " → ").first ?? n.title
             self?.ping(Flash(icon: n.icon, color: n.brand, app: n.appName, title: who.isEmpty ? "New message" : who,
@@ -156,13 +167,43 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
         }
 
         let ev = NSAppleEventManager.shared().currentAppleEvent
-        if ev?.paramDescriptor(forKeyword: keyAELaunchedAsLogInItem)?.booleanValue != true { pin() }
+        if ev?.paramDescriptor(forKeyword: keyAELaunchedAsLogInItem)?.booleanValue != true { openControl() }
     }
 
     /// Opened from Finder/Launchpad/Spotlight, or clicked again while running.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        pin()
+        openControl()
         return false
+    }
+
+    /// The control window: choose tiles, features and behavior.
+    func openControl() {
+        if control == nil {
+            let w = NSWindow(contentRect: .init(origin: .zero, size: ControlView.size), styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                             backing: .buffered, defer: false)
+            w.title = "TopNotch"
+            w.titleVisibility = .hidden
+            w.titlebarAppearsTransparent = true
+            w.appearance = NSAppearance(named: .darkAqua)
+            w.isReleasedWhenClosed = false
+            w.center()
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.control?.contentView = nil; self?.control = nil }  // stop the live preview with it
+            }
+            let host = NSHostingView(rootView: ControlView(music: music, clip: clip, agents: agents, notifs: notifs, stats: stats, bridge: bridge,
+                                                                updater: updater, mixer: mixer, showIsland: { [weak self] in self?.pin() },
+                                                                featuresChanged: { [weak self] in self?.applyFeatures() }))
+            host.safeAreaRegions = []  // draw under the transparent title bar
+            w.contentView = host
+            control = w
+        }
+        if state.open { setOpen(false) }
+        NSApp.activate(ignoringOtherApps: true)
+        control?.makeKeyAndOrderFront(nil)
+    }
+
+    func applyFeatures() {
+        if Prefs.shared[.shelf] { shelfWindow.orderFrontRegardless() } else { shelf.mode = .idle; shelfWindow.orderOut(nil) }
     }
 
     /// Open and take keyboard focus; stays open until click-outside or esc.
@@ -194,6 +235,7 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
     }
 
     func showShot(_ i: ShelfItem) {
+        guard Prefs.shared[.shelf] else { return }
         NSSound(named: "Pop")?.play()
         withAnimation(spring) { shelf.mode = .shot(i.id) }
         closeShelf(after: 8)
@@ -217,6 +259,7 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
 
     /// Magnet near the edge, swells into a drop target while you drag, pours open on touch.
     func trackShelf(_ p: NSPoint) {
+        guard Prefs.shared[.shelf] else { return }
         let f = shelfWindow.frame, pressed = NSEvent.pressedMouseButtons != 0
         let cc = NSPasteboard(name: .drag).changeCount
         if !pressed { dragBase = cc }
@@ -279,12 +322,15 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
         }
         let mini = !state.open && state.tv.pinned && state.tv.selection != nil && state.flash == nil
         let collapsedSize = mini ? state.pinnedTVSize : CGSize(width: state.notch.width + 40, height: state.notch.height)
-        let size = state.open ? state.expandedSize : collapsedSize
+        let size = state.open ? state.openSize : collapsedSize
         let island = NSRect(x: f.midX - size.width / 2, y: f.maxY - size.height, width: size.width, height: size.height)
+        if state.open, lastSize != .zero, size != lastSize { grace = true }
+        lastSize = state.open ? size : .zero
         let hot = island.insetBy(dx: state.open ? -8 : -2, dy: state.open ? -8 : -2)
         // the window is bigger than the island: only the island itself may swallow clicks, the rest passes through
         if NSEvent.pressedMouseButtons == 0 { panel.ignoresMouseEvents = !(state.open || mini) || !island.contains(p) }
         if hot.contains(p) {
+            grace = false
             closeWork?.cancel(); closeWork = nil
             if !state.open, openWork == nil {
                 let w = DispatchWorkItem { [weak self] in
@@ -297,11 +343,11 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
                     }
                 }
                 openWork = w
-                DispatchQueue.main.asyncAfter(deadline: .now() + Self.dwell, execute: w)
+                DispatchQueue.main.asyncAfter(deadline: .now() + Prefs.shared.dwell, execute: w)
             }
         } else if !state.open {
             openWork?.cancel(); openWork = nil
-        } else if state.open, closeWork == nil, !panel.isKeyWindow || state.tab == .tv {
+        } else if state.open, closeWork == nil, !grace, !panel.isKeyWindow || (state.detail && state.tab == .tv) {
             let w = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.setOpen(false) } }
             closeWork = w
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: w)
@@ -311,8 +357,13 @@ final class FirstClickHost<V: View>: NSHostingView<V> {
     func setOpen(_ open: Bool) {
         closeWork = nil
         openWork?.cancel(); openWork = nil
-        if open, !bridge.asks.isEmpty { state.tab = .agents }  // Claude is waiting: that's why you're here
-        if open, let f = state.flash { state.tab = f.tab; state.flash = nil }  // hovering a toast takes you to it
+        // a playing TV comes back on hover (that is what Auto-hide relies on); otherwise start at the tiles
+        if open { state.detail = state.tab == .tv && state.tv.selection != nil; grace = false; lastSize = .zero }
+        if open, !bridge.asks.isEmpty { state.tab = .agents; state.detail = true }  // Claude is waiting: that's why you're here
+        if open, let f = state.flash {
+            if let t = f.tab { state.tab = t; state.detail = true }
+            state.flash = nil
+        }  // hovering a toast takes you to it
         withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { state.open = open }
         panel.ignoresMouseEvents = !(open && panel.frame.contains(NSEvent.mouseLocation))
         if !open, panel.isKeyWindow {  // hand keyboard back to whatever app you were in
@@ -379,6 +430,17 @@ func selftest() {
 
     precondition(LyricLine.isRTL("دلم برات تنگ شده") && LyricLine.isRTL("جانم baby جانم"))
     precondition(!LyricLine.isRTL("I got 10 racks") && !LyricLine.isRTL("love you جان") && !LyricLine.isRTL("♪ ♪"))
+    let b1 = Board(saved: ["home": ["music", "nope", "music"], "work": ["music", "tasks"]])
+    precondition(b1[.home] == [.music] && b1[.work] == [.tasks] && b1[.mac].isEmpty)  // unknown and repeated tiles are dropped
+    b1.place(.tasks, on: .home); b1.shift(.tasks, by: -1); b1.shift(.tasks, by: -1)
+    precondition(b1[.home] == [.tasks, .music] && b1[.work].isEmpty && b1.page(of: .timer) == nil && b1.unused.count == Widget.allCases.count - 2)
+    precondition(Board.height(Board.standard[.home]!) <= Board.tallest && b1.height == 150 + 148 + 8)
+    precondition(Weather.parse(Data(#"{"current":{"temperature_2m":9.7,"weather_code":3},"daily":{"temperature_2m_max":[11.3],"temperature_2m_min":[5.5]}}"#.utf8))
+        == .init(temp: 10, high: 11, low: 6, code: 3) && Weather.parse(Data("{}".utf8)) == nil)
+    precondition(ClipTile.hex("#E4572E") != nil && ClipTile.hex("#nothex") == nil && ClipTile.hex("E4572E") == nil)
+    let one = Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 15, minute: 1))!
+    precondition(one.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)).hasSuffix(":01"))
+    precondition(clock(83.9) == "1:23" && clock(3661) == "1:01:01" && clock(-1) == "0:00")
     let m = Music(); m.lyrics = l
     precondition(m.line(at: 5) == nil && m.line(at: 13.5)!.text == "Yeah" && m.line(at: 70)!.i == 2)
 
